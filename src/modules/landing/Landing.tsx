@@ -140,7 +140,7 @@ export function Landing() {
         <Components.Strip bg="" className="sm:mt-16 max-w-fit">
             <h2 className="text-center mb-8">Access or create your {BRAND.name}</h2>
 
-            <div className="flex flex-row flex-wrap gap-8 justify-center items-center">
+            <div className="flex flex-row flex-wrap gap-8 justify-center items-center max-w-[930px]">
                 { card_metamask }
 
                 <Components.Card
