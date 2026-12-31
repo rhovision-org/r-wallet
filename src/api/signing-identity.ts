@@ -11,19 +11,20 @@ export const TESTNET = {
     genesisHash: "b8ff68fc33437e42528a340d8e69b13ccc4fc6be25b6bb8848362d7e77e38919",
 } as const;
 
-// Reviewed pre-D-1 Playground only. Retire explicit compatibility as it upgrades.
-const PLAYGROUND = {
+// Current independently reviewed D-1 Playground: BYOID contracts/deployments.json
+// recorded this genesis on 2026-12-24, confirmed by status/topology/block-zero
+// reads on 2026-12-31. A chain reset requires a new reviewed pin.
+export const PLAYGROUND = {
     endpoint: "https://playground.rhobot.net",
     formerEndpoint: "https://rnodeapi.rhobot.net",
+    networkId: "playground",
     shardId: "/playground",
-    genesisHash: "edd277849ea96848f983d854fa8eb92d942fda2e6b9d4937d4827da423a9f8d9",
-    build: "rholo node 0.1.0 (a5259969a7c5673ccdfc5dad97981d0a3607fcf0)",
+    genesisHash: "04627886594c5fd5a213ef7d0caa6ec85801b32ef24b7be2e9162080d6c82cbe",
 } as const;
 
 export interface SigningIdentity {
     status: ApiStatus;
     genesisHash: string;
-    legacyPlayground: boolean;
 }
 
 /** Resolve the selected primary shard before a private key is used. Public
@@ -39,6 +40,8 @@ export async function readSigningIdentity(url: string): Promise<SigningIdentity>
     if (destination.hostname === "testnet.rhobot.net" && !testnet)
         throw new Error("Testnet signing requires the reviewed HTTPS endpoint.");
     const playground = endpoint === PLAYGROUND.endpoint || endpoint === PLAYGROUND.formerEndpoint;
+    if (["playground.rhobot.net", "rnodeapi.rhobot.net"].includes(destination.hostname) && !playground)
+        throw new Error("Playground signing requires a reviewed HTTPS endpoint.");
     const status = await getStatus(endpoint, true);
     if (!status || typeof status.shardId !== "string" || !status.shardId ||
         typeof status.networkId !== "string" || !status.networkId)
@@ -61,13 +64,11 @@ export async function readSigningIdentity(url: string): Promise<SigningIdentity>
         : playground ? PLAYGROUND.genesisHash : undefined;
     if (pinned && genesisHash !== pinned)
         throw new Error("Selected public chain genesis does not match the reviewed identity.");
-    if (playground && status.shardId !== PLAYGROUND.shardId)
-        throw new Error("Playground shard identity mismatch.");
+    if (playground && (status.networkId !== PLAYGROUND.networkId || status.shardId !== PLAYGROUND.shardId))
+        throw new Error("Playground network or shard identity mismatch.");
     const advertised = rows[0].genesisHash;
-    const legacyPlayground = playground && status.version?.node === PLAYGROUND.build &&
-        advertised === undefined;
-    if (!legacyPlayground && (typeof advertised !== "string" || !HASH.test(advertised) ||
-        advertised.toLowerCase() !== genesisHash))
+    if (typeof advertised !== "string" || !HASH.test(advertised) ||
+        advertised.toLowerCase() !== genesisHash)
         throw new Error("Topology and height-zero genesis must agree before D-1 signing.");
-    return { status, genesisHash, legacyPlayground };
+    return { status, genesisHash };
 }

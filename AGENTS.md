@@ -131,9 +131,8 @@ signed protobuf** (field 12) — omit the field for an ordinary deploy.
    import it as a **default**; `blockchain.ts`'s `module_proxy` falls back to
    `.default`. Preserve this for anything the `tsx` test imports. (`@noble/curves`
    and `@ethereumjs/wallet` are real ESM — import them normally.)
-5a. **D-1 signing** — public Testnet uses the reviewed genesis pin; compare topology and
-    block zero before signing. The only legacy compatibility path is the exact pinned
-    pre-D-1 Playground build, never a missing identity or transport-error fallback.
+5a. **D-1 signing** — public Testnet and Playground use reviewed genesis pins; compare topology and
+    block zero before signing. No legacy signing fallback on any writable endpoint.
 5b. **`@noble/curves` needs `{ prehash: false }`** on every `sign`/`verify` in the
    deploy path. Since v2 it SHA-256s the input by default, and RChain signs the
    `blake2b256` digest of the D-1 signing preimage — leave the default and every deploy

@@ -3,8 +3,8 @@
 
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import blake from "blakejs";
-import { deployDataProtobufSerialize, deploySigningPreimage, signDeploy, signLegacyPlaygroundDeploy, decodeBase16 } from "../src/api/sign";
-import { TESTNET, readSigningIdentity } from "../src/api/signing-identity";
+import { deployDataProtobufSerialize, deploySigningPreimage, signDeploy, decodeBase16 } from "../src/api/sign";
+import { TESTNET, PLAYGROUND, readSigningIdentity } from "../src/api/signing-identity";
 import { deploy, propose, getShards, runTxn, getTxn, getTxnList, dataAtName, getPosStatus, getDelegations } from "../src/api/client";
 import * as bc from "../src/utils/blockchain";
 import * as rho from "../src/utils/rho";
@@ -60,8 +60,9 @@ async function main() {
     const rawDigest = blake.blake2b(deployDataProtobufSerialize(dd), undefined, 32);
     check(!verifies(rawDigest), "D-1 signature refuses legacy raw protobuf digest");
     check(!verifies(blake.blake2b(deploySigningPreimage(dd, "08".repeat(32)), undefined, 32)), "D-1 signature refuses different genesis");
-    const legacy = signLegacyPlaygroundDeploy(dd, DEPLOYER_PRIV);
-    check(!secp256k1.verify(decodeBase16(legacy.signature), hashed, decodeBase16(legacy.deployer), { prehash: false, format: "der" }), "legacy signature refuses D-1 digest");
+    // Legacy negative fixture is constructed only inside the test, not a wallet signer.
+    const legacy = secp256k1.sign(rawDigest, decodeBase16(DEPLOYER_PRIV), {prehash:false,format:"der"});
+    check(!secp256k1.verify(legacy, hashed, decodeBase16(signed.deployer), { prehash: false, format: "der" }), "legacy signature refuses D-1 digest");
     let missingGenesis = false;
     try { signDeploy(dd, DEPLOYER_PRIV, ""); } catch { missingGenesis = true; }
     check(missingGenesis, "D-1 rejects missing genesis before signing");
@@ -565,27 +566,35 @@ async function main() {
             const exact = await sweep(TESTNET.endpoint, { name:"t", ...signer! }, dest!.revAddr);
             check(exact.deployId === "abcd" && posts === 1 && signatureVerified, "public shared write path submits exact D-1 signature only after pinned observations");
             const valid = await readSigningIdentity(TESTNET.endpoint);
-            check(valid.genesisHash === TESTNET.genesisHash && !valid.legacyPlayground, "public Testnet never selects legacy mode");
-            // The compatibility exception is exact, not a fallback for an arbitrary endpoint or build.
-            const oldPlaygroundGenesis = "edd277849ea96848f983d854fa8eb92d942fda2e6b9d4937d4827da423a9f8d9";
-            const oldPlaygroundBuild = "rholo node 0.1.0 (a5259969a7c5673ccdfc5dad97981d0a3607fcf0)";
-            const legacyFixture = (build: string) => (async (url: RequestInfo | URL) => {
-                const path = new URL(String(url)).pathname;
-                const json = (value: unknown) => new Response(JSON.stringify(value), {status:200});
-                if (path === "/api/status") return json({...officialStatus, shardId:"/playground",networkId:"playground-fixture",version:{node:build}});
-                if (path === "/api/v1/shards") return json({primaryShard:"/playground",shards:[{shardId:"/playground",primary:true}]});
-                if (path === "/api/blocks/0/0") return json([{blockNumber:0,shardId:"/playground",blockHash:oldPlaygroundGenesis}]);
-                throw new Error("Unexpected legacy fixture endpoint");
-            }) as typeof fetch;
-            globalThis.fetch = legacyFixture(oldPlaygroundBuild);
-            check((await readSigningIdentity("https://playground.rhobot.net")).legacyPlayground, "exact pinned pre-D-1 Playground remains supported");
-            let arbitraryLegacyRefused = false;
-            try {await readSigningIdentity("https://example.invalid");} catch {arbitraryLegacyRefused = true;}
-            check(arbitraryLegacyRefused, "same build on an unreviewed endpoint cannot select legacy");
-            globalThis.fetch = legacyFixture("unreviewed-build");
-            let unknownBuildRefused = false;
-            try {await readSigningIdentity("https://playground.rhobot.net");} catch {unknownBuildRefused = true;}
-            check(unknownBuildRefused, "unknown Playground build cannot downgrade");
+            check(valid.genesisHash === TESTNET.genesisHash, "public Testnet never selects legacy mode");
+            // Current public Playground is independently pinned D-1 as well.
+            const playgroundFixture = (hash: string | undefined, zeroHash: string) =>
+                (async (url: RequestInfo | URL, opt?: RequestInit) => {
+                    const path = new URL(String(url)).pathname;
+                    const json = (value: unknown) => new Response(JSON.stringify(value), {status:200});
+                    if (path === "/api/status") return json({...officialStatus, shardId:PLAYGROUND.shardId,networkId:PLAYGROUND.networkId});
+                    if (path === "/api/v1/shards") return json({primaryShard:PLAYGROUND.shardId,shards:[{shardId:PLAYGROUND.shardId,primary:true,genesisHash:hash}]});
+                    if (path === "/api/blocks/0/0") return json([{blockNumber:0,shardId:PLAYGROUND.shardId,blockHash:zeroHash}]);
+                    if (path === "/api/deploy") {
+                        ++posts;
+                        const d = JSON.parse(String(opt?.body)) as DeployRequest;
+                        signatureVerified = secp256k1.verify(decodeBase16(d.signature),blake.blake2b(deploySigningPreimage(d.data,PLAYGROUND.genesisHash),undefined,32),decodeBase16(d.deployer),{prehash:false,format:"der"});
+                        return json("Success!\nDeployId is: abcd");
+                    }
+                    if(path.startsWith("/api/v1/deploy-status/"))return json({ProcessedWithSuccess:{deployResult:[],block:{}}});
+                    throw new Error("unexpected Playground fixture endpoint");
+                }) as typeof fetch;
+            // The old historical public genesis, even with both observations in
+            // agreement, is not healthy evidence about today's Playground.
+            const oldGenesis = "edd277849ea96848f983d854fa8eb92d942fda2e6b9d4937d4827da423a9f8d9";
+            for (const mock of [playgroundFixture(oldGenesis,oldGenesis),playgroundFixture(undefined,PLAYGROUND.genesisHash)]) {
+                globalThis.fetch = mock;
+                const refused = await sweep(PLAYGROUND.endpoint,{name:"t",...signer!},dest!.revAddr);
+                check(refused.deployId===null && posts===1,"public Playground refuses stale or missing D-1 genesis before POST");
+            }
+            globalThis.fetch=playgroundFixture(PLAYGROUND.genesisHash,PLAYGROUND.genesisHash);
+            const play=await sweep(PLAYGROUND.endpoint,{name:"t",...signer!},dest!.revAddr);
+            check(play.deployId==="abcd" && posts===2 && signatureVerified,"current public Playground submits D-1 signature only");
             const bad = await sweep("http://x", { name: "t", ...signer! }, "not-an-address");
             check(bad.deployId === null && /valid address/.test(bad.error ?? ""), "sweep refuses an invalid target before signing");
             const self = await sweep("http://x", { name: "t", ...signer! }, DEPLOYER_ADDR);

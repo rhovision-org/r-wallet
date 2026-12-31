@@ -98,11 +98,6 @@ export function signDeploy(deployData: DeployData, privateKey: string, genesisHa
     return signPreimage(deployData, privateKey, deploySigningPreimage(deployData, genesisHash));
 }
 
-// Only the independently pinned, pre-D-1 Playground release may call this.
-export function signLegacyPlaygroundDeploy(deployData: DeployData, privateKey: string): DeployRequest {
-    return signPreimage(deployData, privateKey, deployDataProtobufSerialize(deployData));
-}
-
 function signPreimage(deployData: DeployData, privateKey: string, preimage: Uint8Array): DeployRequest {
     const priv = decodeBase16(privateKey.replace(/^0x/, ""));
 

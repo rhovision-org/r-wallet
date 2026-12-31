@@ -123,16 +123,13 @@ httpFetch(METHOD, path, body?)  ->  ensureOk(res)  ->  return typed DTO
 `src/api/sign.ts` serializes `DeployData` to protobuf and signs with
 `blake2b256(D-1 preimage)` + secp256k1 DER (low-S). The preimage is
 `u16_be(tag length) || rchain-deploy-signature-v1 || 0x01 || genesisHash[32 bytes] || serialized`.
-This follows Rholo's `DeployDomain::Chain`; Testnet's reviewed genesis is pinned in
+This follows Rholo's `DeployDomain::Chain`; Testnet and Playground's reviewed genesis hashes are pinned in
 `src/api/signing-identity.ts` from [Rholo #729](https://github.com/rhovision-org/rholo/issues/729).
 Before signing, the shared deploy path compares the selected network and shard,
 `GET /api/v1/shards`, and exactly one primary-shard block zero from
 `GET /api/blocks/0/0`. A missing, malformed, or inconsistent identity refuses the
 write; redirects or transport errors cannot cause a legacy downgrade. Local and
-custom nodes must advertise a consistent D-1 identity. Only the separately
-pinned, exact pre-D-1 Playground build can use the explicitly named legacy
-signer; its genesis is also verified before use. Remove this compatibility
-entry when Playground upgrades. This is client-side qualification, not a public
+custom nodes must advertise a consistent D-1 identity. Both public chains require D-1; the former pre-D-1 public Playground profile is retired. This is client-side qualification, not a public
 Testnet deploy or rollout claim.
 
 The protobuf encoding remains unchanged:

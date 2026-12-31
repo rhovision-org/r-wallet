@@ -16,7 +16,7 @@ import {
     propose as apiPropose,
 } from '../api/client';
 import { rhoExprToJson, unwrap_payload } from '../api/rho-json';
-import { signDeploy, signLegacyPlaygroundDeploy } from '../api/sign';
+import { signDeploy } from '../api/sign';
 import { readSigningIdentity } from '../api/signing-identity';
 import type {
     BalanceResult,
@@ -61,9 +61,7 @@ async function sendDeploy(
         deployData.attachments = attachments;
     }
 
-    const signed = identity.legacyPlayground
-        ? signLegacyPlaygroundDeploy(deployData, account.privKey)
-        : signDeploy(deployData, account.privKey, identity.genesisHash);
+    const signed = signDeploy(deployData, account.privKey, identity.genesisHash);
     // The signed deploy carries the public key (`deployer`), so from here on the key is public
     // (src/utils/exposure.ts). Recorded before sending: a deploy whose response is lost may still
     // have reached the node. The deploy id is the signature.
