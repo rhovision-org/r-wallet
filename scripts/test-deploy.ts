@@ -5,6 +5,7 @@
 
 import { deploy, deployStatus, getStatus } from "../src/api/client";
 import { signDeploy } from "../src/api/sign";
+import { readSigningIdentity } from "../src/api/signing-identity";
 import { formatRhoResult } from "../src/api/rho-json";
 import type { DeployData, RhoExpr } from "../src/api/types";
 
@@ -34,7 +35,7 @@ async function deployTerm(term: string, attachments?: string[]): Promise<RhoExpr
         shardId: status.shardId,
     };
     if (attachments && attachments.length > 0) deployData.attachments = attachments;
-    const signed = signDeploy(deployData, DEPLOYER_PRIV);
+    const signed = signDeploy(deployData, DEPLOYER_PRIV, (await readSigningIdentity(HTTP)).genesisHash);
     const deployId = await deploy(HTTP, signed);
 
     for (let i = 0; i < 20; i++) {

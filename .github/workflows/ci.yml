@@ -1,0 +1,36 @@
+name: Offline wallet checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wallet-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build and type-check the app
+        run: npm run build
+      - name: Type-check scripts
+        run: npm run typecheck:scripts
+      - name: Wallet unit tests with mock HTTP
+        run: npm run test:unit
+      - name: Rholang JSON and output formatter tests
+        run: npm run test:rho-json
+      # test:api, test:deploy and test:output need separate node qualification.
+      # This workflow does not contact any node or publish Pages.

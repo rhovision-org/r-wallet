@@ -121,7 +121,18 @@ httpFetch(METHOD, path, body?)  ->  ensureOk(res)  ->  return typed DTO
 ### Deploy signing
 
 `src/api/sign.ts` serializes `DeployData` to protobuf and signs with
-`blake2b256(serialized)` + secp256k1 DER (low-S):
+`blake2b256(D-1 preimage)` + secp256k1 DER (low-S). The preimage is
+`u16_be(tag length) || rchain-deploy-signature-v1 || 0x01 || genesisHash[32 bytes] || serialized`.
+This follows Rholo's `DeployDomain::Chain`; Testnet and Playground's reviewed genesis hashes are pinned in
+`src/api/signing-identity.ts` from [Rholo #729](https://github.com/rhovision-org/rholo/issues/729).
+Before signing, the shared deploy path compares the selected network and shard,
+`GET /api/v1/shards`, and exactly one primary-shard block zero from
+`GET /api/blocks/0/0`. A missing, malformed, or inconsistent identity refuses the
+write; redirects or transport errors cannot cause a legacy downgrade. Local and
+custom nodes must advertise a consistent D-1 identity. Both public chains require D-1; the former pre-D-1 public Playground profile is retired. This is client-side qualification, not a public
+Testnet deploy or rollout claim.
+
+The protobuf encoding remains unchanged:
 
 | field | proto tag |
 |---|---|
@@ -312,7 +323,7 @@ compatible (see the interop note below).
   are imported normally.
 - **Signing**: `src/api/sign.ts` signs with `@noble/curves`, and every `sign`/`verify`
   passes `{ prehash: false }` — since v2 the library SHA-256s its input by default,
-  while RChain signs the `blake2b256` digest of the protobuf itself. Drop that flag
+  while RChain signs the `blake2b256` digest of the D-1 preimage. Drop that flag
   and the wallet produces valid signatures over the wrong digest, which every node
   rejects (see the `test:unit` recovery assertion, and the note in AGENTS.md).
 - **`vendored/`** holds the old Scala-era `@tgrospic/rnode-http-js` client, kept as

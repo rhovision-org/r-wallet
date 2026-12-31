@@ -3,7 +3,8 @@
 
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import blake from "blakejs";
-import { deployDataProtobufSerialize, signDeploy, decodeBase16 } from "../src/api/sign";
+import { deployDataProtobufSerialize, deploySigningPreimage, signDeploy, decodeBase16 } from "../src/api/sign";
+import { TESTNET, PLAYGROUND, readSigningIdentity } from "../src/api/signing-identity";
 import { deploy, propose, getShards, runTxn, getTxn, getTxnList, dataAtName, getPosStatus, getDelegations } from "../src/api/client";
 import * as bc from "../src/utils/blockchain";
 import * as rho from "../src/utils/rho";
@@ -39,7 +40,8 @@ async function main() {
         validAfterBlockNumber: 0,
         shardId: "/root",
     };
-    const signed = signDeploy(dd, DEPLOYER_PRIV);
+    const genesis = "07".repeat(32);
+    const signed = signDeploy(dd, DEPLOYER_PRIV, genesis);
 
     check(signed.sigAlgorithm === "secp256k1", "sigAlgorithm is secp256k1");
     check(signed.data.shardId === "/root", "DeployRequest body carries shardId");
@@ -50,10 +52,23 @@ async function main() {
     // assertion — recover the signer's public key from the signature and require it to be the
     // deployed `deployer`. Recovery pins the digest that was signed, so a signature over the wrong
     // message cannot pass by verifying against a key derived from the same wrong-message logic.
-    const hashed = blake.blake2b(deployDataProtobufSerialize(signed.data), undefined, 32);
+    const hashed = blake.blake2b(deploySigningPreimage(signed.data, genesis), undefined, 32);
+    // Independent Python hashlib oracle over manually encoded proto and the Rholo D-1 tag.
+    check(hex_of(deployDataProtobufSerialize(dd)) === "12034e696c1801380140c0843d5a052f726f6f74", "canonical protobuf fixture");
+    check(hex_of(hashed) === "c2d9cba2eb446c0252250d0c0b94b0db2f02d286794aabc67e4c16568934ced6", "D-1 digest exact independent fixture");
+    const verifies = (digest: Uint8Array) => secp256k1.verify(decodeBase16(signed.signature), digest, decodeBase16(signed.deployer), { prehash: false, format: "der" });
+    const rawDigest = blake.blake2b(deployDataProtobufSerialize(dd), undefined, 32);
+    check(!verifies(rawDigest), "D-1 signature refuses legacy raw protobuf digest");
+    check(!verifies(blake.blake2b(deploySigningPreimage(dd, "08".repeat(32)), undefined, 32)), "D-1 signature refuses different genesis");
+    // Legacy negative fixture is constructed only inside the test, not a wallet signer.
+    const legacy = secp256k1.sign(rawDigest, decodeBase16(DEPLOYER_PRIV), {prehash:false,format:"der"});
+    check(!secp256k1.verify(legacy, hashed, decodeBase16(signed.deployer), { prehash: false, format: "der" }), "legacy signature refuses D-1 digest");
+    let missingGenesis = false;
+    try { signDeploy(dd, DEPLOYER_PRIV, ""); } catch { missingGenesis = true; }
+    check(missingGenesis, "D-1 rejects missing genesis before signing");
     check(
         secp256k1.verify(decodeBase16(signed.signature), hashed, decodeBase16(signed.deployer), { prehash: false, format: "der" }),
-        "signature verifies (secp256k1 over blake2b256(protobuf))"
+        "signature verifies (secp256k1 over D-1 genesis-bound digest)"
     );
     // Recover the signer's key from the signature + digest, over all four recovery bits, and require
     // that it is the key the deploy names. This pins the digest that was actually signed, which is
@@ -82,22 +97,23 @@ async function main() {
     check(withOne.length === without.length + 6, "one 4-byte attachment adds 6 bytes (tag+len+4)");
     check(!without.includes(0x62), "a deploy with no attachments writes no field 12");
 
-    const signedAttached = signDeploy({ ...dd, attachments: ["deadbeef"] }, DEPLOYER_PRIV);
+    const signedAttached = signDeploy({ ...dd, attachments: ["deadbeef"] }, DEPLOYER_PRIV, genesis);
     check(
         Array.isArray(signedAttached.data.attachments) && signedAttached.data.attachments[0] === "deadbeef",
         "DeployRequest body carries attachments"
     );
     const attachedHash = blake.blake2b(
-        deployDataProtobufSerialize({ ...dd, attachments: ["deadbeef"] }),
+        deploySigningPreimage({ ...dd, attachments: ["deadbeef"] }, genesis),
         undefined,
         32
     );
+    check(hex_of(attachedHash) === "f0437a75c338d1bc35f037065d38a26bcf40a31cf11c45ff0963812affd5eaa3", "attachment D-1 digest exact independent fixture");
     check(
         secp256k1.verify(decodeBase16(signedAttached.signature), attachedHash, decodeBase16(signedAttached.deployer), { prehash: false, format: "der" }),
         "attachment deploy signature verifies"
     );
     const tamperedHash = blake.blake2b(
-        deployDataProtobufSerialize({ ...dd, attachments: ["cafebabe"] }),
+        deploySigningPreimage({ ...dd, attachments: ["cafebabe"] }, genesis),
         undefined,
         32
     );
@@ -489,7 +505,9 @@ async function main() {
             let sent_term = "";
             globalThis.fetch = (async (url: RequestInfo | URL, opt?: RequestInit) => {
                 const s = String(url);
-                if (s.endsWith("/api/status")) return new Response(JSON.stringify({ latestBlockNumber: 1, minPhloPrice: 1, shardId: "/root" }), { status: 200 });
+                if (s.endsWith("/api/status")) return new Response(JSON.stringify({ latestBlockNumber: 1, minPhloPrice: 1, shardId: "/root", networkId: "fixture" }), { status: 200 });
+                if (s.endsWith("/api/v1/shards")) return new Response(JSON.stringify({primaryShard:"/root",shards:[{shardId:"/root",primary:true,genesisHash:genesis}]}), {status:200});
+                if (s.endsWith("/api/blocks/0/0")) return new Response(JSON.stringify([{blockNumber:0,shardId:"/root",blockHash:genesis}]), {status:200});
                 if (s.endsWith("/api/deploy")) {
                     sent_term = (JSON.parse(String(opt?.body)) as DeployRequest).data.term;
                     return new Response(JSON.stringify("Success!\nDeployId is: abcd"), { status: 200 });
@@ -507,6 +525,76 @@ async function main() {
             check(exposure.known_reveal(signer!.pubKey)?.source === "signed-here", "signing a deploy records the key as revealed");
             check(tx_list[0]?.kind === "sweep", "sweep is tracked as a sweep transaction");
 
+            // The actual shared write path must not POST if the public chain identity is missing or mismatched.
+            let posts = 0;
+            let signatureVerified = false;
+            const officialStatus = { latestBlockNumber: 1464, minPhloPrice: 1, shardId: TESTNET.shardId, networkId: TESTNET.networkId };
+            const fixture = (hash: string | undefined, zeroHash: string, networkId: string = TESTNET.networkId, duplicate = false, failTopology = false) =>
+                (async (url: RequestInfo | URL, opt?: RequestInit) => {
+                    const path = new URL(String(url)).pathname;
+                    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+                    if (path === "/api/status") return json({...officialStatus, networkId});
+                    if (path === "/api/v1/shards") {
+                        if (failTopology) return json("unavailable", 503);
+                        const row = {shardId: TESTNET.shardId, primary:true, genesisHash: hash};
+                        return json({primaryShard: TESTNET.shardId, shards:duplicate?[row,row]:[row]});
+                    }
+                    if (path === "/api/blocks/0/0") return json([{blockNumber:0,shardId:TESTNET.shardId,blockHash:zeroHash}]);
+                    if (path === "/api/deploy") {
+                        ++posts;
+                        const d = JSON.parse(String(opt?.body)) as DeployRequest;
+                        const digest = blake.blake2b(deploySigningPreimage(d.data, TESTNET.genesisHash), undefined, 32);
+                        signatureVerified = opt?.redirect === "error" && secp256k1.verify(decodeBase16(d.signature), digest, decodeBase16(d.deployer), {prehash:false,format:"der"});
+                        return json("Success!\nDeployId is: abcd");
+                    }
+                    if (path.startsWith("/api/v1/deploy-status/")) return json({ProcessedWithSuccess:{deployResult:[],block:{}}});
+                    return json("unexpected", 404);
+                }) as typeof fetch;
+            for (const [label, mock] of [
+                ["missing topology genesis", fixture(undefined,TESTNET.genesisHash)],
+                ["different topology genesis", fixture(genesis,TESTNET.genesisHash)],
+                ["different block-zero genesis", fixture(genesis,genesis)],
+                ["wrong network", fixture(TESTNET.genesisHash,TESTNET.genesisHash,"wrong")],
+                ["ambiguous topology", fixture(TESTNET.genesisHash,TESTNET.genesisHash,TESTNET.networkId,true)],
+                ["topology transport failure", fixture(TESTNET.genesisHash,TESTNET.genesisHash,TESTNET.networkId,false,true)],
+            ] as const) {
+                globalThis.fetch = mock;
+                const result = await sweep(TESTNET.endpoint, { name:"t", ...signer! }, dest!.revAddr);
+                check(result.deployId === null && posts === 0, "public signer refuses "+label+" before POST");
+            }
+            globalThis.fetch = fixture(TESTNET.genesisHash,TESTNET.genesisHash);
+            const exact = await sweep(TESTNET.endpoint, { name:"t", ...signer! }, dest!.revAddr);
+            check(exact.deployId === "abcd" && posts === 1 && signatureVerified, "public shared write path submits exact D-1 signature only after pinned observations");
+            const valid = await readSigningIdentity(TESTNET.endpoint);
+            check(valid.genesisHash === TESTNET.genesisHash, "public Testnet never selects legacy mode");
+            // Current public Playground is independently pinned D-1 as well.
+            const playgroundFixture = (hash: string | undefined, zeroHash: string) =>
+                (async (url: RequestInfo | URL, opt?: RequestInit) => {
+                    const path = new URL(String(url)).pathname;
+                    const json = (value: unknown) => new Response(JSON.stringify(value), {status:200});
+                    if (path === "/api/status") return json({...officialStatus, shardId:PLAYGROUND.shardId,networkId:PLAYGROUND.networkId});
+                    if (path === "/api/v1/shards") return json({primaryShard:PLAYGROUND.shardId,shards:[{shardId:PLAYGROUND.shardId,primary:true,genesisHash:hash}]});
+                    if (path === "/api/blocks/0/0") return json([{blockNumber:0,shardId:PLAYGROUND.shardId,blockHash:zeroHash}]);
+                    if (path === "/api/deploy") {
+                        ++posts;
+                        const d = JSON.parse(String(opt?.body)) as DeployRequest;
+                        signatureVerified = secp256k1.verify(decodeBase16(d.signature),blake.blake2b(deploySigningPreimage(d.data,PLAYGROUND.genesisHash),undefined,32),decodeBase16(d.deployer),{prehash:false,format:"der"});
+                        return json("Success!\nDeployId is: abcd");
+                    }
+                    if(path.startsWith("/api/v1/deploy-status/"))return json({ProcessedWithSuccess:{deployResult:[],block:{}}});
+                    throw new Error("unexpected Playground fixture endpoint");
+                }) as typeof fetch;
+            // The old historical public genesis, even with both observations in
+            // agreement, is not healthy evidence about today's Playground.
+            const oldGenesis = "edd277849ea96848f983d854fa8eb92d942fda2e6b9d4937d4827da423a9f8d9";
+            for (const mock of [playgroundFixture(oldGenesis,oldGenesis),playgroundFixture(undefined,PLAYGROUND.genesisHash)]) {
+                globalThis.fetch = mock;
+                const refused = await sweep(PLAYGROUND.endpoint,{name:"t",...signer!},dest!.revAddr);
+                check(refused.deployId===null && posts===1,"public Playground refuses stale or missing D-1 genesis before POST");
+            }
+            globalThis.fetch=playgroundFixture(PLAYGROUND.genesisHash,PLAYGROUND.genesisHash);
+            const play=await sweep(PLAYGROUND.endpoint,{name:"t",...signer!},dest!.revAddr);
+            check(play.deployId==="abcd" && posts===2 && signatureVerified,"current public Playground submits D-1 signature only");
             const bad = await sweep("http://x", { name: "t", ...signer! }, "not-an-address");
             check(bad.deployId === null && /valid address/.test(bad.error ?? ""), "sweep refuses an invalid target before signing");
             const self = await sweep("http://x", { name: "t", ...signer! }, DEPLOYER_ADDR);

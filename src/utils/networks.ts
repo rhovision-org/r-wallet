@@ -37,10 +37,10 @@ export const r_nodes: Named_Node[] = [
 		group: "RChain",
 		network: "rhobot",
 		name: "Rholang Playground",
-		url: "https://rnodeapi.rhobot.net"
+		url: "https://playground.rhobot.net"
 	},
 	{
-		// The real testnet: two bonded validators, and deliberately idle — a
+		// The real testnet: four bonded validators, and deliberately idle — a
 		// block appears when a deploy arrives, not on a timer.
 		group: "RChain",
 		network: "testnet",

@@ -12,9 +12,11 @@ export interface RNodeHttpResult {
 export async function httpFetch(
     method: "GET" | "POST",
     url: string,
-    body?: string
+    body?: string,
+    direct = false
 ): Promise<RNodeHttpResult> {
     const opt: RequestInit = { method };
+    if (direct) { opt.redirect = "error"; opt.cache = "no-store"; }
     if (body !== undefined) {
         opt.body = body;
         opt.headers = { "Content-Type": "application/json" };

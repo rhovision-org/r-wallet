@@ -75,6 +75,7 @@ One convention in `client.ts`: `httpFetch(METHOD, path, body?) → ensureOk → 
 | `getCapabilities` | `GET /api/v1/capabilities` |
 | `getPooledDeploys` | `GET /api/v1/deploys` |
 | `getShards` | `GET /api/v1/shards` |
+| `getGenesisBlocks` | `GET /api/blocks/0/0` (primary shard only) |
 | `runTxn` | `POST /api/v1/txn` (gateway only; 404 otherwise) |
 | `getTxn` | `GET /api/v1/txn/:txnId` (gateway only) |
 | `getTxnList` | `GET /api/v1/txn` (gateway only) |
@@ -130,9 +131,11 @@ signed protobuf** (field 12) — omit the field for an ordinary deploy.
    import it as a **default**; `blockchain.ts`'s `module_proxy` falls back to
    `.default`. Preserve this for anything the `tsx` test imports. (`@noble/curves`
    and `@ethereumjs/wallet` are real ESM — import them normally.)
+5a. **D-1 signing** — public Testnet and Playground use reviewed genesis pins; compare topology and
+    block zero before signing. No legacy signing fallback on any writable endpoint.
 5b. **`@noble/curves` needs `{ prehash: false }`** on every `sign`/`verify` in the
    deploy path. Since v2 it SHA-256s the input by default, and RChain signs the
-   `blake2b256` digest of the protobuf itself — leave the default and every deploy
+   `blake2b256` digest of the D-1 signing preimage — leave the default and every deploy
    fails signature verification, silently, at the node.
 6. **Branding** — use `BRAND.name` / `BRAND.ticker` from `src/config/branding.ts`;
    don't hardcode "R Wallet"/"REV"/"GOR".
