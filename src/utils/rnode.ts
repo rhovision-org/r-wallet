@@ -13,11 +13,11 @@ import {
     deploy as apiDeploy,
     deployStatus,
     exploreDeploy,
-    getStatus,
     propose as apiPropose,
 } from '../api/client';
 import { rhoExprToJson, unwrap_payload } from '../api/rho-json';
-import { signDeploy } from '../api/sign';
+import { signDeploy, signLegacyPlaygroundDeploy } from '../api/sign';
+import { readSigningIdentity } from '../api/signing-identity';
 import type {
     BalanceResult,
     DeployData,
@@ -47,7 +47,8 @@ async function sendDeploy(
 
     // Take the shard id from the node (its full id, e.g. `/root`) rather than hardcoding a bare
     // shard name: the node rejects a deploy whose `shardId` is not its own.
-    const { latestBlockNumber, minPhloPrice, shardId } = await getStatus(url);
+    const identity = await readSigningIdentity(url);
+    const { latestBlockNumber, minPhloPrice, shardId } = identity.status;
     const deployData: DeployData = {
         term: code,
         timestamp: Date.now(),
@@ -60,7 +61,9 @@ async function sendDeploy(
         deployData.attachments = attachments;
     }
 
-    const signed = signDeploy(deployData, account.privKey);
+    const signed = identity.legacyPlayground
+        ? signLegacyPlaygroundDeploy(deployData, account.privKey)
+        : signDeploy(deployData, account.privKey, identity.genesisHash);
     // The signed deploy carries the public key (`deployer`), so from here on the key is public
     // (src/utils/exposure.ts). Recorded before sending: a deploy whose response is lost may still
     // have reached the node. The deploy id is the signature.

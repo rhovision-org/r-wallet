@@ -15,6 +15,7 @@ import {
     getBlock,
 } from "../src/api/client";
 import { signDeploy } from "../src/api/sign";
+import { readSigningIdentity } from "../src/api/signing-identity";
 import { rhoExprToJson, unwrap_payload } from "../src/api/rho-json";
 import { faucet } from "../src/api/faucet";
 import * as bc from "../src/utils/blockchain";
@@ -78,7 +79,8 @@ async function main() {
         // The node's own full shard id (`/root`), not a hardcoded bare name.
         shardId: status.shardId,
     };
-    const signed = signDeploy(deployData, DEPLOYER_PRIV);
+    const identity = await readSigningIdentity(HTTP);
+    const signed = signDeploy(deployData, DEPLOYER_PRIV, identity.genesisHash);
     const deployId = await deploy(HTTP, signed);
     check(/^[0-9a-f]+$/.test(deployId), `deploy returns hex deployId (${deployId.slice(0, 16)}...)`);
 
@@ -93,7 +95,7 @@ async function main() {
             shardId: status.shardId,
             attachments: ["deadbeef"],
         },
-        DEPLOYER_PRIV
+        DEPLOYER_PRIV, identity.genesisHash
     );
     const attachedId = await deploy(HTTP, attachedSigned);
     check(/^[0-9a-f]+$/.test(attachedId), `deploy (attachment) returns hex deployId (${attachedId.slice(0, 16)}...)`);

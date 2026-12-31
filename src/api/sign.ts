@@ -1,4 +1,4 @@
-// Deploy signing (secp256k1 + blake2b256 over the protobuf-encoded DeployData).
+// D-1 deploy signing (secp256k1 + blake2b256 over genesis-bound DeployData).
 // Includes the `shardId` fix: field 11 must be written into the serialized
 // DeployData or the node rejects the deploy with "Deploy signature is invalid.".
 // Includes RCHIP #39 attachments: field 12 (`repeated bytes`, hex in JSON) is
@@ -78,14 +78,39 @@ function toDeployRequestData(deployData: DeployData): DeployData {
     return data;
 }
 
-export function signDeploy(deployData: DeployData, privateKey: string): DeployRequest {
+// Exact Rholo DeployDomain::Chain preimage: u16_BE(tag length), tag, kind 1,
+// 32 raw genesis bytes, and the unchanged DeployData protobuf.
+const DEPLOY_SIGNATURE_TAG = new TextEncoder().encode("rchain-deploy-signature-v1");
+export function deploySigningPreimage(deployData: DeployData, genesisHash: string): Uint8Array {
+    if (!/^[a-f0-9]{64}$/i.test(genesisHash)) throw new Error("Deploy signing requires a 32-byte genesis hash.");
+    const proto = deployDataProtobufSerialize(deployData);
+    const tag = DEPLOY_SIGNATURE_TAG;
+    const bytes = new Uint8Array(2 + tag.length + 1 + 32 + proto.length);
+    new DataView(bytes.buffer).setUint16(0, tag.length);
+    bytes.set(tag, 2);
+    bytes[2 + tag.length] = 1;
+    bytes.set(decodeBase16(genesisHash), 3 + tag.length);
+    bytes.set(proto, 35 + tag.length);
+    return bytes;
+}
+
+export function signDeploy(deployData: DeployData, privateKey: string, genesisHash: string): DeployRequest {
+    return signPreimage(deployData, privateKey, deploySigningPreimage(deployData, genesisHash));
+}
+
+// Only the independently pinned, pre-D-1 Playground release may call this.
+export function signLegacyPlaygroundDeploy(deployData: DeployData, privateKey: string): DeployRequest {
+    return signPreimage(deployData, privateKey, deployDataProtobufSerialize(deployData));
+}
+
+function signPreimage(deployData: DeployData, privateKey: string, preimage: Uint8Array): DeployRequest {
     const priv = decodeBase16(privateKey.replace(/^0x/, ""));
 
     const deployer = secp256k1.getPublicKey(priv, false);
-    const hashed = blake.blake2b(deployDataProtobufSerialize(deployData), undefined, 32);
+    const hashed = blake.blake2b(preimage, undefined, 32);
     // `prehash: false` is load-bearing, not decoration: since v2 `@noble/curves` hashes its input
     // with SHA-256 before signing by default, and RChain signs the blake2b256 digest of the
-    // protobuf itself. Measured: without it the signature verifies against `sha256(digest)` and no
+    // canonical signing preimage. Measured: without it the signature verifies against `sha256(digest)` and no
     // node accepts it. The DER encoding and the low-S canonical form are noble's defaults here,
     // matching the `{ canonical: true }` this replaced, so the wire format is unchanged.
     const sig = secp256k1.sign(hashed, priv, { prehash: false, format: "der" }) as Uint8Array;

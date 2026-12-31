@@ -210,6 +210,7 @@ export type FaucetResult = { deployId: string };
 
 export interface ShardInfo {
     shardId: string;
+    genesisHash?: string;
     primary: boolean;
     latestBlockNumber: number;
 }

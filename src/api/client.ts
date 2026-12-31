@@ -7,6 +7,7 @@ import { envelope_payload } from "./rho-json";
 import type {
     ApiStatus,
     BlockInfo,
+    LightBlockInfo,
     DataAtNameResponse,
     DelegatorPosition,
     DeployExecStatus,
@@ -32,8 +33,8 @@ function ensureOk(res: { ok: boolean; status: number; text: string }) {
     }
 }
 
-export async function getStatus(url: string): Promise<ApiStatus> {
-    const res = await httpFetch("GET", api(url, "status"));
+export async function getStatus(url: string, direct = false): Promise<ApiStatus> {
+    const res = await httpFetch("GET", api(url, "status"), undefined, direct);
     ensureOk(res);
     return res.json as ApiStatus;
 }
@@ -55,7 +56,7 @@ export async function exploreDeployRaw(url: string, term: string): Promise<unkno
 }
 
 export async function deploy(url: string, signed: DeployRequest): Promise<string> {
-    const res = await httpFetch("POST", api(url, "deploy"), JSON.stringify(signed));
+    const res = await httpFetch("POST", api(url, "deploy"), JSON.stringify(signed), true);
     ensureOk(res);
     // Success body is a JSON-encoded string: "Success!\nDeployId is: <hex>".
     const result: string = typeof res.json === "string" ? res.json : res.text;
@@ -130,10 +131,17 @@ export async function getPooledDeploys(url: string): Promise<PooledDeploys> {
     return res.json as PooledDeploys;
 }
 
+// This block range addresses the primary shard only.
+export async function getGenesisBlocks(url: string): Promise<LightBlockInfo[]> {
+    const res = await httpFetch("GET", api(url, "blocks/0/0"), undefined, true);
+    ensureOk(res);
+    return res.json as LightBlockInfo[];
+}
+
 // `GET /api/v1/shards` — the shards this node is a member of (primary first). A client that needs
 // to address a specific shard reads the ids here; a deploy names its shard in `DeployData.shardId`.
-export async function getShards(url: string): Promise<ShardsResponse> {
-    const res = await httpFetch("GET", api(url, "v1/shards"));
+export async function getShards(url: string, direct = false): Promise<ShardsResponse> {
+    const res = await httpFetch("GET", api(url, "v1/shards"), undefined, direct);
     ensureOk(res);
     return res.json as ShardsResponse;
 }
